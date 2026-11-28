@@ -1,20 +1,88 @@
 name: Build Sonara APK
-on: [push, workflow_dispatch]
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+concurrency:
+  group: sonara-build
+  cancel-in-progress: true
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with: {node-version: 20}
+
       - uses: actions/setup-java@v4
         with: {distribution: temurin, java-version: 17}
-      - run: npm install
+
+      - name: Check files
+        run: |
+          for f in index.html icon-only.png splash.png notif.png; do
+            [ -f "$f" ] || { echo "::error::Missing file in repo root: $f"; exit 1; }
+          done
+
+      - name: Create project config
+        run: |
+          mkdir -p www assets
+          cp index.html www/index.html
+          cp icon-only.png www/icon.png
+          cp icon-only.png assets/icon-only.png
+          cp splash.png assets/splash.png
+          cat > package.json <<'JSON'
+          {"name":"sonara","version":"1.0.0","private":true,
+          "dependencies":{"@capacitor/core":"^6.1.0","@capacitor/android":"^6.1.0","@capawesome-team/capacitor-android-foreground-service":"^6.0.0"},
+          "devDependencies":{"@capacitor/cli":"^6.1.0","@capacitor/assets":"^3.0.5"}}
+          JSON
+          cat > capacitor.config.json <<'JSON'
+          {"appId":"com.sonara.app","appName":"Sonara","webDir":"www",
+          "server":{"androidScheme":"https"},"android":{"allowMixedContent":true}}
+          JSON
+
+      - run: npm install --no-audit --no-fund
+
       - run: npx cap add android
-      - run: npx capacitor-assets generate --android --iconBackgroundColor '#E0A8EE' --splashBackgroundColor '#E0A8EE'
+
+      - name: Icon, splash, notification icon, background-play permissions
+        run: |
+          npx capacitor-assets generate --android --iconBackgroundColor '#E0A8EE' --splashBackgroundColor '#E0A8EE'
+          mkdir -p android/app/src/main/res/drawable
+          cp notif.png android/app/src/main/res/drawable/ic_stat_sonara.png
+          python3 - <<'PY'
+          p='android/app/src/main/AndroidManifest.xml'
+          s=open(p).read()
+          perms='''<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.WAKE_LOCK" />
+              '''
+          svc='<service android:name="io.capawesome.capacitorjs.plugins.foregroundservice.AndroidForegroundService" android:foregroundServiceType="mediaPlayback" android:exported="false" />\n    '
+          s=s.replace('</application>',svc+'</application>').replace('<application',perms+'<application',1)
+          open(p,'w').write(s)
+          PY
+
       - run: npx cap sync android
-      - run: cd android && chmod +x gradlew && ./gradlew assembleDebug
+
+      - name: Build APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../Sonara.apk
+
       - uses: actions/upload-artifact@v4
         with:
           name: Sonara-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: Sonara.apk
+
+      - name: Publish download link (Releases)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Sonara build ${{ github.run_number }}
+          files: Sonara.apk
