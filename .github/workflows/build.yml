@@ -79,12 +79,30 @@ jobs:
 
       - run: npx cap add android
 
-      - name: Icon, splash, notification icon, background-play permissions
+      - name: Splash, app icon, notification icon, background-play permissions
         run: |
           npx capacitor-assets generate --android --iconBackgroundColor '#E0A8EE' --splashBackgroundColor '#E0A8EE'
           mkdir -p android/app/src/main/res/drawable
           cp notif.png android/app/src/main/res/drawable/ic_stat_sonara.png
           python3 - <<'PY'
+          from PIL import Image, ImageDraw
+          import os, shutil
+          base = Image.open('assets/icon-only.png').convert('RGBA')
+          sizes = {'mdpi': 48, 'hdpi': 72, 'xhdpi': 96, 'xxhdpi': 144, 'xxxhdpi': 192}
+          res = 'android/app/src/main/res'
+          for d, s in sizes.items():
+              folder = f'{res}/mipmap-{d}'
+              os.makedirs(folder, exist_ok=True)
+              im = base.resize((s, s), Image.LANCZOS)
+              im.save(f'{folder}/ic_launcher.png')
+              im.save(f'{folder}/ic_launcher_foreground.png')
+              m = Image.new('L', (s * 4, s * 4), 0)
+              ImageDraw.Draw(m).ellipse((0, 0, s * 4 - 1, s * 4 - 1), fill=255)
+              m = m.resize((s, s), Image.LANCZOS)
+              r = im.copy()
+              r.putalpha(m)
+              r.save(f'{folder}/ic_launcher_round.png')
+          shutil.rmtree(f'{res}/mipmap-anydpi-v26', ignore_errors=True)
           p = 'android/app/src/main/AndroidManifest.xml'
           s = open(p).read()
           perms = '''<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
