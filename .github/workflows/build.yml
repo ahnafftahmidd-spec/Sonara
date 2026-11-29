@@ -23,17 +23,48 @@ jobs:
 
       - name: Check files
         run: |
-          for f in index.html icon-only.png splash.png notif.png; do
-            [ -f "$f" ] || { echo "::error::Missing file in repo root: $f"; exit 1; }
-          done
+          ls -la
+          [ -f index.html ] || { echo "::error::Missing index.html in repo root"; exit 1; }
+          { [ -f 12323.png ] || [ -f icon-only.png ]; } || { echo "::error::Missing 12323.png (icon) in repo root"; exit 1; }
+          { [ -f 12324.jpg ] || [ -f splash.png ]; } || { echo "::error::Missing 12324.jpg (splash) in repo root"; exit 1; }
+
+      - name: Prepare images
+        run: |
+          python3 -c "import PIL" 2>/dev/null || pip install --break-system-packages pillow
+          mkdir -p www assets
+          cp index.html www/index.html
+          python3 - <<'PY'
+          from PIL import Image, ImageDraw, ImageFont, ImageFilter
+          import os, glob
+          def pick(*names):
+              for n in names:
+                  if os.path.exists(n):
+                      return n
+          ic = Image.open(pick('icon-only.png', '12323.png')).convert('RGB').resize((1024, 1024), Image.LANCZOS)
+          ic.save('assets/icon-only.png')
+          ic.save('www/icon.png')
+          sp = Image.open(pick('splash.png', '12324.jpg')).convert('RGB')
+          bg = sp.getpixel((20, 20))
+          N = 2732
+          canvas = Image.new('RGB', (N, N), bg)
+          w = 1100
+          s = sp.resize((w, w), Image.LANCZOS)
+          m = Image.new('L', (w, w), 0)
+          ImageDraw.Draw(m).rectangle((90, 90, w - 90, w - 90), fill=255)
+          m = m.filter(ImageFilter.GaussianBlur(45))
+          canvas.paste(s, ((N - w) // 2, (N - w) // 2), m)
+          canvas.save('assets/splash.png')
+          fonts = glob.glob('/usr/share/fonts/**/DejaVuSerif-Bold.ttf', recursive=True) + glob.glob('/usr/share/fonts/**/*Bold*.ttf', recursive=True)
+          f = ImageFont.truetype(fonts[0], 84) if fonts else ImageFont.load_default()
+          im = Image.new('RGBA', (96, 96), (0, 0, 0, 0))
+          d = ImageDraw.Draw(im)
+          b = d.textbbox((0, 0), 'S', font=f)
+          d.text(((96 - (b[2] - b[0])) // 2 - b[0], (96 - (b[3] - b[1])) // 2 - b[1]), 'S', font=f, fill=(255, 255, 255, 255))
+          im.save('notif.png')
+          PY
 
       - name: Create project config
         run: |
-          mkdir -p www assets
-          cp index.html www/index.html
-          cp icon-only.png www/icon.png
-          cp icon-only.png assets/icon-only.png
-          cp splash.png assets/splash.png
           cat > package.json <<'JSON'
           {"name":"sonara","version":"1.0.0","private":true,
           "dependencies":{"@capacitor/core":"^6.1.0","@capacitor/android":"^6.1.0","@capawesome-team/capacitor-android-foreground-service":"^6.0.0"},
@@ -54,16 +85,16 @@ jobs:
           mkdir -p android/app/src/main/res/drawable
           cp notif.png android/app/src/main/res/drawable/ic_stat_sonara.png
           python3 - <<'PY'
-          p='android/app/src/main/AndroidManifest.xml'
-          s=open(p).read()
-          perms='''<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+          p = 'android/app/src/main/AndroidManifest.xml'
+          s = open(p).read()
+          perms = '''<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
               <uses-permission android:name="android.permission.WAKE_LOCK" />
               '''
-          svc='<service android:name="io.capawesome.capacitorjs.plugins.foregroundservice.AndroidForegroundService" android:foregroundServiceType="mediaPlayback" android:exported="false" />\n    '
-          s=s.replace('</application>',svc+'</application>').replace('<application',perms+'<application',1)
-          open(p,'w').write(s)
+          svc = '<service android:name="io.capawesome.capacitorjs.plugins.foregroundservice.AndroidForegroundService" android:foregroundServiceType="mediaPlayback" android:exported="false" />\n    '
+          s = s.replace('</application>', svc + '</application>').replace('<application', perms + '<application', 1)
+          open(p, 'w').write(s)
           PY
 
       - run: npx cap sync android
